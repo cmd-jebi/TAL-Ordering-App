@@ -138,7 +138,7 @@ function updateCartUI() {
     const count = cart.reduce((sum, i) => sum + i.qty, 0);
     $("cart-count").textContent = count;
     $("cart-total").textContent = peso(cartTotal());
-    $("modal-total").textContent = peso(cartTotal());
+    renderTotals();
     $("checkout-btn").disabled = cart.length === 0;
 
     if (cart.length === 0) {
@@ -178,7 +178,7 @@ function closeCart() {
 function openCheckout() {
     if (cart.length === 0) return;
     closeCart();
-    $("modal-total").textContent = peso(cartTotal());
+    refreshVoucher();
     $("form-error").hidden = true;
     prefillCheckout();
     toggleGCash();
@@ -189,7 +189,7 @@ function closeCheckout() {
 }
 function toggleGCash() {
     $("gcash-box").hidden = $("payment-method").value !== "GCash";
-    $("gcash-amount").textContent = peso(cartTotal());
+    renderTotals();
 }
 
 // Accepts 09XXXXXXXXX, +639XXXXXXXXX or 639XXXXXXXXX (spaces/dashes allowed)
@@ -241,7 +241,9 @@ async function submitOrder(event) {
         address: notes ? `${address} (Note: ${notes})` : address,
         payment_method: payment,
         items: cart,
-        total_amount: cartTotal(),
+        total_amount: payableTotal(),
+        voucher_code: appliedVoucher ? appliedVoucher.code : null,
+        discount_amount: appliedVoucher ? appliedVoucher.discount : 0,
         payment_reference: payment === "GCash" ? reference : null,
         user_id: currentUser ? currentUser.id : null
     };
@@ -250,6 +252,7 @@ async function submitOrder(event) {
     let saved = false;
     let duplicateRef = false;
     let rateLimited = false;
+    let voucherError = "";
     if (sb) {
         try {
             await saveOrder(order);
@@ -257,6 +260,7 @@ async function submitOrder(event) {
         } catch (err) {
             if (err && err.code === "23505") duplicateRef = true;
             else if (err && /rate_limit/.test(err.message || "")) rateLimited = true;
+            else if (err && /voucher_/.test(err.message || "")) voucherError = (err.message.match(/voucher_\w+/) || [""])[0];
             else console.error("[TAL] Supabase save FAILED:", err);
         }
     } else {
@@ -269,6 +273,13 @@ async function submitOrder(event) {
         return showError("That reference number was already used on another order. Please check your receipt.", refEl);
     }
     
+    if (voucherError) {
+    btn.disabled = false;
+    btn.textContent = "Place Order";
+    clearVoucher();
+    return showError(voucherErrorMessage(voucherError));
+    }
+
     if (rateLimited) {
         btn.disabled = false;
         btn.textContent = "Place Order";
@@ -290,6 +301,7 @@ async function submitOrder(event) {
     cart = [];
     updateCartUI();
     form.reset();
+    clearVoucher();
     toggleGCash();
     closeCheckout();
     showToast("🎉 Order placed! We'll contact you shortly.", 5000);
@@ -303,10 +315,11 @@ async function submitOrder(event) {
 async function saveOrder(order) {
     const { error } = await sb.from("orders").insert([order]);
     if (!error) return;
+    if (order.voucher_code) throw error;   // never save a discounted order without the database checking the voucher
     const missingColumn = error.code === "PGRST204" || error.code === "42703" || /column/i.test(error.message || "");
     if (!missingColumn) throw error;
     console.warn("[TAL] orders table is missing new columns; saving with the basic columns. Run supabase-setup.sql.");
-    const { payment_reference, user_id, ...basic } = order;
+    const { payment_reference, user_id, voucher_code, discount_amount, ...basic } = order;
     if (payment_reference) basic.address += ` (GCash ref: ${payment_reference})`;
     const retry = await sb.from("orders").insert([basic]);
     if (retry.error) throw retry.error;
@@ -324,7 +337,9 @@ async function sendDiscordAlert(order) {
                 payment_method: order.payment_method,
                 payment_reference: order.payment_reference,
                 items: order.items.map(i => ({ name: i.name, price: i.price, qty: i.qty })),
-                total_amount: order.total_amount
+                total_amount: order.total_amount,
+                voucher_code: order.voucher_code,
+                discount_amount: order.discount_amount
             })
         });
         return res.ok;
@@ -642,6 +657,102 @@ async function submitFeedback(e) {
     showToast("Thank you for your feedback! 💛", 3000);
     loadReviews();
 }
+
+// ===== VOUCHERS ==========================================================
+// The website only asks the database "does this code work, and how much does it save?".
+// The codes themselves are never in this file, and the database re-checks every order.
+let appliedVoucher = null;   // { code, discount }
+
+const payableTotal = () => Math.max(0, cartTotal() - (appliedVoucher ? appliedVoucher.discount : 0));
+
+function renderTotals() {
+    $("modal-subtotal").textContent = peso(cartTotal());
+    $("discount-row").hidden = !appliedVoucher;
+    $("modal-discount").textContent = peso(appliedVoucher ? appliedVoucher.discount : 0);
+    $("modal-total").textContent = peso(payableTotal());
+    $("gcash-amount").textContent = peso(payableTotal());
+    $("voucher-apply").hidden = !!appliedVoucher;
+    $("voucher-remove").hidden = !appliedVoucher;
+    $("voucher-code").readOnly = !!appliedVoucher;
+}
+
+function setVoucherMsg(text, ok) {
+    const el = $("voucher-msg");
+    el.textContent = text;
+    el.className = "voucher-msg " + (ok ? "ok" : "bad");
+    el.hidden = !text;
+}
+
+function clearVoucher() {
+    appliedVoucher = null;
+    $("voucher-code").value = "";
+    setVoucherMsg("", true);
+    renderTotals();
+}
+
+async function checkVoucher(code) {
+    const { data, error } = await sb.rpc("check_voucher", { p_code: code, p_subtotal: cartTotal() });
+    if (error) throw error;
+    return data;
+}
+
+async function applyVoucher() {
+    const code = $("voucher-code").value.trim().toUpperCase();
+    if (!code) return setVoucherMsg("Enter your voucher code first.", false);
+    if (!sb) return setVoucherMsg("Vouchers can't be checked right now. Please try again later.", false);
+    const btn = $("voucher-apply");
+    btn.disabled = true; btn.textContent = "Checking...";
+    try {
+        const result = await checkVoucher(code);
+        if (result && result.valid) {
+            appliedVoucher = { code, discount: Number(result.discount) };
+            setVoucherMsg(`Voucher applied. You save ₱${peso(result.discount)}.`, true);
+        } else {
+            appliedVoucher = null;
+            setVoucherMsg((result && result.message) || "That voucher code isn't valid.", false);
+        }
+    } catch (err) {
+        console.error("[TAL] Voucher check failed (did you run supabase-vouchers.sql?):", err);
+        appliedVoucher = null;
+        setVoucherMsg("We couldn't check the voucher. Please try again.", false);
+    }
+    btn.disabled = false; btn.textContent = "Apply";
+    renderTotals();
+}
+
+// When checkout opens, re-check an applied voucher against the current cart
+async function refreshVoucher() {
+    renderTotals();
+    if (!appliedVoucher || !sb) return;
+    try {
+        const result = await checkVoucher(appliedVoucher.code);
+        if (result && result.valid) {
+            appliedVoucher.discount = Number(result.discount);
+            setVoucherMsg(`Voucher applied. You save ₱${peso(result.discount)}.`, true);
+        } else {
+            const message = (result && result.message) || "That voucher code isn't valid.";
+            clearVoucher();
+            setVoucherMsg(message, false);
+        }
+    } catch { /* keep what we have; the database re-checks when the order is placed */ }
+    renderTotals();
+}
+
+function voucherErrorMessage(code) {
+    const reasons = {
+        voucher_invalid: "That voucher code isn't valid.",
+        voucher_expired: "This voucher has expired.",
+        voucher_min_order: "Your order is below the minimum amount for this voucher.",
+        voucher_used_up: "This voucher has already been used up.",
+        voucher_already_used: "You have already used this voucher."
+    };
+    return (reasons[code] || "This voucher can't be used.") + " It was removed from your order. Please check the total and place your order again.";
+}
+
+$("voucher-apply").addEventListener("click", applyVoucher);
+$("voucher-remove").addEventListener("click", clearVoucher);
+// Pressing Enter in the voucher box should apply the voucher, not place the order
+$("voucher-code").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); applyVoucher(); } });
 
 // 11. INIT -------------------------------------------------------------------
 $("cart-btn").addEventListener("click", openCart);
