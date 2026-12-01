@@ -237,6 +237,14 @@
                 <label for="cust-notes">Notes <span class="optional">(optional)</span></label>
                 <input type="text" id="cust-notes" placeholder="e.g. Landmark, extra sauce">
 
+                <label for="voucher-code">Voucher code <span class="optional">(optional)</span></label>
+                <div class="voucher-row">
+                    <input type="text" id="voucher-code" maxlength="40" placeholder="Enter your code" autocomplete="off" autocapitalize="characters" spellcheck="false">
+                    <button type="button" id="voucher-apply" class="btn btn-red">Apply</button>
+                    <button type="button" id="voucher-remove" class="btn btn-red" hidden>Remove</button>
+                </div>
+                <p id="voucher-msg" class="voucher-msg" role="status" hidden></p>
+
                 <label for="payment-method">Payment Method</label>
                 <select id="payment-method">
                     <option value="COD">Cash on Delivery (COD)</option>
@@ -257,6 +265,11 @@
                     <p class="muted small">We check this number against our GCash records before we confirm your order.</p>
                 </div>
 
+                <div class="order-breakdown">
+                    <div><span>Subtotal</span><span>₱<span id="modal-subtotal">0.00</span></span></div>
+                    <div id="discount-row" hidden><span>Voucher discount</span><span>−₱<span id="modal-discount">0.00</span></span></div>
+                </div>
+                
                 <div class="order-summary">
                     <span>Order total</span>
                     <strong>₱<span id="modal-total">0.00</span></strong>
