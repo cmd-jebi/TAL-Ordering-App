@@ -502,3 +502,15 @@ form .invalid { border-color: var(--accent-red); }
 .mfa-box code { word-break: break-all; background: #f6ead7; padding: 0.1rem 0.4rem; border-radius: 6px; }
 #mfa-setup { text-align: center; margin-top: 0.6rem; }
 #mfa-setup label { text-align: left; }
+
+/* ===== Vouchers ===== */
+.voucher-row { display: flex; gap: 0.5rem; align-items: stretch; margin-top: 0.25rem; }
+.voucher-row input { flex: 1; margin-top: 0; min-width: 0; text-transform: uppercase; }
+.voucher-row .btn { flex: none; padding: 0.55rem 1.1rem; }
+.voucher-msg { font-size: 0.85rem; margin: 0.4rem 0 0; }
+.voucher-msg.ok { color: #1d6b3a; }
+.voucher-msg.bad { color: var(--accent-red); }
+.order-breakdown { margin-top: 1.1rem; font-size: 0.9rem; color: var(--text-soft); }
+.order-breakdown > div { display: flex; justify-content: space-between; padding: 0.15rem 1rem; }
+.order-breakdown #discount-row { color: #1d6b3a; font-weight: 600; }
+.order-breakdown + .order-summary { margin-top: 0.4rem; }
