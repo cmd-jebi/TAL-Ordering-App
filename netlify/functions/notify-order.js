@@ -4,6 +4,7 @@
 
 const PHONE_PATTERN = /^(09|\+639|639)\d{9}$/;
 const GCASH_REF_PATTERN = /^\d{13}$/;
+const VOUCHER_PATTERN = /^[A-Z0-9-]{3,40}$/;
 
 // Best-effort limit per visitor address: 5 requests per 10 minutes.
 // (Netlify may run several copies of this function, so this slows spam down but is not airtight.)
@@ -53,6 +54,8 @@ exports.handler = async (event) => {
     const address = text(order.address, 400);
     const payment = text(order.payment_method, 10);
     const reference = text(order.payment_reference, 20);
+    const voucher = text(order.voucher_code, 40).toUpperCase();
+    const discount = Number(order.discount_amount || 0);
 
     if (!name || !address) return reply(400, { error: "Missing name or address" });
     if (!PHONE_PATTERN.test(phone.replace(/[\s-]/g, ""))) return reply(400, { error: "Invalid phone number" });
@@ -72,7 +75,12 @@ exports.handler = async (event) => {
         computedTotal += qty * price;
         lines.push(`• ${text(i.name, 60)} x${qty} (₱${peso(price * qty)})`);
     }
-    if (Math.abs(computedTotal - Number(order.total_amount)) > 0.01) {
+    if (voucher && !VOUCHER_PATTERN.test(voucher)) return reply(400, { error: "Invalid voucher code" });
+    if (!(discount >= 0 && discount <= computedTotal) || (discount > 0 && !voucher)) {
+        return reply(400, { error: "Invalid discount" });
+    }
+    const finalTotal = computedTotal - discount;
+    if (Math.abs(finalTotal - Number(order.total_amount)) > 0.01) {
         return reply(400, { error: "Total does not match items" });
     }
 
@@ -89,7 +97,8 @@ exports.handler = async (event) => {
                 ...(payment === "GCash" ? [{ name: "GCash Reference No.", value: reference, inline: true }] : []),
                 { name: "Delivery Address", value: address },
                 { name: "Items Ordered", value: lines.join("\n").slice(0, 1000) },
-                { name: "Total Amount", value: `**₱${peso(computedTotal)}**` }
+                ...(discount > 0 ? [{ name: "Voucher", value: `${voucher} (−₱${peso(discount)})` }] : []),
+                { name: "Total Amount", value: `**₱${peso(finalTotal)}**` }
             ],
             timestamp: new Date().toISOString()
         }]
