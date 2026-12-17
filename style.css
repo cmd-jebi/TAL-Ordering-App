@@ -514,3 +514,8 @@ form .invalid { border-color: var(--accent-red); }
 .order-breakdown > div { display: flex; justify-content: space-between; padding: 0.15rem 1rem; }
 .order-breakdown #discount-row { color: #1d6b3a; font-weight: 600; }
 .order-breakdown + .order-summary { margin-top: 0.4rem; }
+
+/* Web banner */
+.web-banner { display: block; background: #4a2c1a; }
+.web-banner img { display: block; width: 100%; max-width: 1920px; height: auto; margin: 0 auto; }
+@media (min-width: 701px) { .hero { display: none; } }
